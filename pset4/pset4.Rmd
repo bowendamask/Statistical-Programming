@@ -1,0 +1,264 @@
+---
+output:
+  pdf_document: default
+  html_document: default
+---
+%All you need to do is knit this to pdf and it will render the tex file. As always, let me know if something isnt working or rendering correctly. I used AI to OCR, format, and help brainstorm some of my answers. I also relied on the lab notes and the lecture notes, especially for the code parts, as I was a bit confused after lab :). All errors are my own, and I am more than happy to provide my written work as well. 
+
+---
+title: "Applied Statistical Programming: Problem Set 4"
+author: "Bowen Damask"
+date: "`r Sys.Date()`"
+output:
+  pdf_document:
+    keep_tex: true
+    highlight: tango
+geometry: margin=1in
+fontsize: 11pt
+header-includes:
+  - \renewcommand{\labelenumi}{\textbf{Question \arabic{enumi}.}}
+  - \renewcommand{\labelenumii}{\textbf{(\alph{enumii})}}
+  - \allowdisplaybreaks
+  - \AtBeginDocument{\setlength{\abovedisplayskip}{6pt}\setlength{\belowdisplayskip}{6pt}\setlength{\abovedisplayshortskip}{3pt}\setlength{\belowdisplayshortskip}{3pt}}
+
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(echo = TRUE, fig.width = 6, fig.height = 4)
+```
+
+```{=latex}
+\begin{enumerate}
+```
+
+\item \leavevmode
+
+*In class, we discussed the EM algorithm for the binary item response theory model by Imai, Lo, and Olmsted (2016) in "Fast Estimation of Ideal Points with Massive Data." In this problem set, you will derive the algorithm, implement it from scratch, and apply it to roll-call votes from the 119th Congress. You will then compare your results with those from the `emIRT` package introduced in Lab 12.*
+
+```{=latex}
+\begin{enumerate}
+```
+
+\item \leavevmode
+
+*Write the observed-data log-likelihood in terms of the observed votes. Explain how the model relates each observed vote to its latent utility.*
+
+Following the Week 12 slides, I define legislator $i$ has a latent utility $Z_{ij} = \alpha_j \theta_i - \beta_j + \varepsilon_{ij}$ for voting Yea on roll call $j$. Since we only observe the legislators vote, a Yea ($Y_{ij} = 1$) means $Z_{ij} > 0$, and a Nay ($Y_{ij} = 0$) means $Z_{ij} \le 0$.
+
+Letting $\mathcal{O} = \{(i,j) : Y_{ij} \text{ observed}\}$ and $\psi = (\theta, \alpha, \beta)$. Then
+\begin{align*}
+\eta_{ij} &\equiv \alpha_j \theta_i - \beta_j \\
+Z_{ij} &= \eta_{ij} + \varepsilon_{ij}, \qquad \varepsilon_{ij} \sim \mathcal{N}(0, 1) \\
+Y_{ij} &= \mathrm{I}(Z_{ij} > 0)
+\end{align*}
+
+Theb the Pr of a Yea vote is
+\begin{align*}
+P(Y_{ij} = 1 \mid \psi) &= P(Z_{ij} > 0 \mid \psi) \\
+&= P(\varepsilon_{ij} > -\eta_{ij}) \\
+&= 1 - \Phi(-\eta_{ij}) \\
+&= \Phi(\eta_{ij})
+\end{align*}
+
+Likelihood is
+\begin{align*}
+L(\psi; Y) &= \prod_{(i,j) \in \mathcal{O}} \Phi(\eta_{ij})^{Y_{ij}} \big( 1 - \Phi(\eta_{ij}) \big)^{1 - Y_{ij}}
+\end{align*}
+
+ln-likelihood is
+\begin{align*}
+\ell(\psi; Y) &= \log L(\psi; Y) \\
+&= \sum_{(i,j) \in \mathcal{O}} \Big\{ Y_{ij} \log \Phi(\eta_{ij}) + (1 - Y_{ij}) \log \Phi(-\eta_{ij}) \Big\}
+\end{align*}
+
+\item \leavevmode
+
+*Derive the complete-data log-likelihood, treating the latent utilites as if they were observed.*
+
+Likelihood is
+\begin{align*}
+p(Z_{\mathcal{O}}, Y_{\mathcal{O}} \mid \psi) &= \prod_{(i,j) \in \mathcal{O}} \phi(Z_{ij}; \alpha_j \theta_i - \beta_j, 1) \, \mathrm{I}\big( Y_{ij} = \mathrm{I}(Z_{ij} > 0) \big)
+\end{align*}
+
+ln-likelihood is
+\begin{align*}
+\log p(Z_{\mathcal{O}}, Y_{\mathcal{O}} \mid \psi) &= \sum_{(i,j) \in \mathcal{O}} \Big\{ \log \phi(Z_{ij}; \alpha_j \theta_i - \beta_j, 1) + \log \mathrm{I}\big( Y_{ij} = \mathrm{I}(Z_{ij} > 0) \big) \Big\} \\
+&= \sum_{(i,j) \in \mathcal{O}} \Big\{ -\frac{1}{2} \log (2\pi) - \frac{1}{2} (Z_{ij} - \alpha_j \theta_i + \beta_j)^2 + 0 \Big\} \\
+&= -\frac{1}{2} \sum_{(i,j) \in \mathcal{O}} (Z_{ij} - \alpha_j \theta_i + \beta_j)^2 + C
+\end{align*}
+
+\item \leavevmode
+
+*Using the lecture slides as a guide, derive the E-step and the M-step. Show the intermediate steps omited from the slides and use the priors specified on slide 18 of Week 12.*
+
+With $\theta_i \sim \mathcal{N}(\mu_\theta, \tau_\theta^2)$ and $\delta_j = (\alpha_j, \beta_j)^\top \sim \mathcal{N}(m_0, V_0)$ we get
+\begin{align*}
+\ell_c(\psi; Z, Y) &= -\frac{1}{2} \sum_{(i,j) \in \mathcal{O}} (Z_{ij} - \alpha_j \theta_i + \beta_j)^2 \\
+&\quad - \frac{1}{2\tau_\theta^2} \sum_{i=1}^{N} (\theta_i - \mu_\theta)^2 \\
+&\quad - \frac{1}{2} \sum_{j=1}^{J} (\delta_j - m_0)^\top V_0^{-1} (\delta_j - m_0) + C
+\end{align*}
+
+Taking E we  get
+\begin{align*}
+Q(\psi \mid \psi^{(t-1)}) &= E\big[ \ell_c(\psi; Z, Y) \mid Y, \psi^{(t-1)} \big] \\
+&= -\frac{1}{2} \sum_{(i,j) \in \mathcal{O}} E\big[ (Z_{ij} - \eta_{ij})^2 \mid Y_{ij}, \psi^{(t-1)} \big] + \text{prior terms} + C \\
+\bar Z_{ij}^{(t)} &\equiv E\big[ Z_{ij} \mid Y_{ij}, \psi^{(t-1)} \big] \\
+E\big[ (Z_{ij} - \eta_{ij})^2 \mid \cdot \big] &= E[Z_{ij}^2 \mid \cdot] - 2 \eta_{ij} E[Z_{ij} \mid \cdot] + \eta_{ij}^2 \\
+&= E[Z_{ij}^2 \mid \cdot] - 2 \bar Z_{ij}^{(t)} \eta_{ij} + \eta_{ij}^2 \\
+&= \big( \bar Z_{ij}^{(t)} - \eta_{ij} \big)^2 + \Big( E[Z_{ij}^2 \mid \cdot] - \big( \bar Z_{ij}^{(t)} \big)^2 \Big) \\
+Q(\psi \mid \psi^{(t-1)}) &= -\frac{1}{2} \sum_{(i,j) \in \mathcal{O}} \big( \bar Z_{ij}^{(t)} - \alpha_j \theta_i + \beta_j \big)^2 + \text{the prior terms} + C'
+\end{align*}
+
+Yea, with $\eta \equiv \eta_{ij}^{(t-1)}$ and $u = z - \eta$ we get
+\begin{align*}
+p(z \mid Y_{ij} = 1, \psi^{(t-1)}) &= \frac{\phi(z - \eta)}{\Phi(\eta)} \, \mathrm{I}(z > 0) \\
+\bar Z_{ij}^{(t)} &= \int_{-\infty}^\infty z \, p(z \mid Y_{ij} = 1, \psi^{(t-1)}) \, dz \\
+&= \frac{1}{\Phi(\eta)} \int_0^\infty z \, \phi(z - \eta) \, dz \\
+&= \frac{1}{\Phi(\eta)} \int_{-\eta}^\infty (u + \eta) \, \phi(u) \, du \\
+&= \frac{1}{\Phi(\eta)} \Big( \int_{-\eta}^\infty u \, \phi(u) \, du + \eta \int_{-\eta}^\infty \phi(u) \, du \Big) \\
+&= \frac{1}{\Phi(\eta)} \Big( \big[ -\phi(u) \big]_{-\eta}^{\infty} + \eta \big( 1 - \Phi(-\eta) \big) \Big) \\
+&= \frac{1}{\Phi(\eta)} \Big( \phi(-\eta) + \eta \big( 1 - \Phi(-\eta) \big) \Big) \\
+&= \frac{\phi(\eta) + \eta \, \Phi(\eta)}{\Phi(\eta)} \\
+&= \eta + \frac{\phi(\eta)}{\Phi(\eta)}
+\end{align*}
+
+Nay
+\begin{align*}
+p(z \mid Y_{ij} = 0, \psi^{(t-1)}) &= \frac{\phi(z - \eta)}{\Phi(-\eta)} \, \mathrm{I}(z \le 0) \\
+\bar Z_{ij}^{(t)} &= \int_{-\infty}^\infty z \, p(z \mid Y_{ij} = 0, \psi^{(t-1)}) \, dz \\
+&= \frac{1}{\Phi(-\eta)} \int_{-\infty}^0 z \, \phi(z - \eta) \, dz \\
+&= \frac{1}{\Phi(-\eta)} \int_{-\infty}^{-\eta} (u + \eta) \, \phi(u) \, du \\
+&= \frac{1}{\Phi(-\eta)} \Big( \int_{-\infty}^{-\eta} u \, \phi(u) \, du + \eta \int_{-\infty}^{-\eta} \phi(u) \, du \Big) \\
+&= \frac{1}{\Phi(-\eta)} \Big( \big[ -\phi(u) \big]_{-\infty}^{-\eta} + \eta \, \Phi(-\eta) \Big) \\
+&= \frac{1}{\Phi(-\eta)} \Big( -\phi(-\eta) + \eta \, \Phi(-\eta) \Big) \\
+&= \frac{-\phi(\eta) + \eta \, \Phi(-\eta)}{\Phi(-\eta)} \\
+&= \eta - \frac{\phi(\eta)}{\Phi(-\eta)}
+\end{align*}
+
+FOC and max $Q$ over $\theta_i$, with $\mathcal{O}_i = \{ j : (i,j) \in \mathcal{O} \}$ to get
+\begin{align*}
+Q_i(\theta_i) &= -\frac{1}{2} \sum_{j \in \mathcal{O}_i} \big( \bar Z_{ij}^{(t)} - \alpha_j^{(t-1)} \theta_i + \beta_j^{(t-1)} \big)^2 \\
+&\quad - \frac{(\theta_i - \mu_\theta)^2}{2\tau_\theta^2} \\
+\frac{\partial Q_i}{\partial \theta_i} &= \sum_{j \in \mathcal{O}_i} \alpha_j^{(t-1)} \big( \bar Z_{ij}^{(t)} + \beta_j^{(t-1)} - \alpha_j^{(t-1)} \theta_i \big) \\
+&\quad - \tau_\theta^{-2} (\theta_i - \mu_\theta) = 0 \\
+0 &= \sum_{j \in \mathcal{O}_i} \alpha_j^{(t-1)} \big( \bar Z_{ij}^{(t)} + \beta_j^{(t-1)} \big) - \theta_i \sum_{j \in \mathcal{O}_i} \big( \alpha_j^{(t-1)} \big)^2 \\
+&\quad - \tau_\theta^{-2} \theta_i + \tau_\theta^{-2} \mu_\theta \\
+\tau_\theta^{-2} \mu_\theta + \sum_{j \in \mathcal{O}_i} \alpha_j^{(t-1)} \big( \bar Z_{ij}^{(t)} + \beta_j^{(t-1)} \big) &= \Big( \tau_\theta^{-2} + \sum_{j \in \mathcal{O}_i} \big( \alpha_j^{(t-1)} \big)^2 \Big) \theta_i \\
+\theta_i^{(t)} &= \frac{\tau_\theta^{-2} \mu_\theta + \sum_{j \in \mathcal{O}_i} \alpha_j^{(t-1)} \big( \bar Z_{ij}^{(t)} + \beta_j^{(t-1)} \big)}{\tau_\theta^{-2} + \sum_{j \in \mathcal{O}_i} \big( \alpha_j^{(t-1)} \big)^2}
+\end{align*}
+
+for $\delta_j$ , stacking $x_{ij}^\top = (\theta_i^{(t)}, -1)$ into $X_j$ and $\bar Z_{ij}^{(t)}$ into $\bar Z_j^{(t)}$ we get
+\begin{align*}
+x_{ij}^\top \delta_j &= \alpha_j \theta_i^{(t)} - \beta_j \\
+Q_j(\delta_j) &= -\frac{1}{2} \big( \bar Z_j^{(t)} - X_j \delta_j \big)^\top \big( \bar Z_j^{(t)} - X_j \delta_j \big) \\
+&\quad - \frac{1}{2} (\delta_j - m_0)^\top V_0^{-1} (\delta_j - m_0) \\
+&= -\frac{1}{2} \Big( \bar Z_j^{(t)\top} \bar Z_j^{(t)} - 2 \delta_j^\top X_j^\top \bar Z_j^{(t)} + \delta_j^\top X_j^\top X_j \delta_j \Big) \\
+& \quad - \frac{1}{2} (\delta_j - m_0)^\top V_0^{-1} (\delta_j - m_0) \\
+\frac{\partial Q_j}{\partial \delta_j} &= X_j^\top \bar Z_j^{(t)} - X_j^\top X_j \delta_j - V_0^{-1} (\delta_j - m_0) = 0 \\
+0 &= X_j^\top \bar Z_j^{(t)} - X_j^\top X_j \delta_j - V_0^{-1} \delta_j + V_0^{-1} m_0 \\
+\big( V_0^{-1} + X_j^\top X_j \big) \delta_j &= V_0^{-1} m_0 + X_j^\top \bar Z_j^{(t)} \\
+\delta_j^{(t)} &= \big( V_0^{-1} + X_j^\top X_j \big)^{-1} \big( V_0^{-1} m_0 + X_j^\top \bar Z_j^{(t)} \big)
+\end{align*}
+
+with sums over $i \in \mathcal{O}_j$
+\begin{align*}
+X_j^\top X_j = \begin{pmatrix} \sum \big( \theta_i^{(t)} \big)^2 & -\sum \theta_i^{(t)} \\ -\sum \theta_i^{(t)} & n_j \end{pmatrix}, \qquad X_j^\top \bar Z_j^{(t)} = \begin{pmatrix} \sum \theta_i^{(t)} \bar Z_{ij}^{(t)} \\ -\sum \bar Z_{ij}^{(t)} \end{pmatrix}
+\end{align*}
+
+So we can just repeat until we get
+\begin{align*}
+\log p(\psi^{(t)} \mid Y) - \log p(\psi^{(t-1)} \mid Y) &< \epsilon
+\end{align*}
+
+I think this is correct? I just broadly followed what we did in the lecture :) 
+
+\pagebreak
+
+\item \leavevmode
+
+*Implement your EM algorithm from scratch and apply it to the 119th Congress data. Fit the same model to the same data using `emIRT::binIRT` and compare the estimated ideal points.*
+
+```{r, fig.width = 6.2, fig.height = 2.6, message = FALSE}
+#n.b. this takes a while to run so if its not compiling just wait.
+
+library("remotes")
+remotes::install_github("voteview/Rvoteview")
+#also I wasnt sure whether we should filter just to house like in lab? so i didnt :)
+library("Rvoteview")
+library(emIRT)
+
+set.seed(21523514)
+rc <- voteview_download(voteview_search(congress = 119)$id)
+
+s <- convertRC(rc)$votes # coding so 1 = yes and -1 = no and 0 = na
+s[is.na(s) | s == 9] <- 0
+O <- s != 0  
+N <- nrow(s)
+J <- ncol(s)
+
+# my em algo w/priors (alpha_j, beta_j) ~ N(0, 25 I)
+V0inv <- diag(2) / 25
+theta <- theta0 <- rnorm(N)
+alpha <- rep(1, J)
+beta  <- rep(0, J)
+
+max_iter <- 300
+tol <- 0.01          
+lnpost <- c()
+
+for (t in 1:max_iter) {
+  eta <- outer(theta, alpha) - rep(beta, each = N)
+
+  # E step:
+  Zbar <- ifelse(s == 1, eta + dnorm(eta) / pnorm(eta), eta - dnorm(eta) / pnorm(-eta))
+  Zbar[!O] <- 0   
+  lnpost[t] <- sum(log(pnorm(s[O] * eta[O]))) - sum(theta^2) / 2 - sum(alpha^2 + beta^2) / 50
+
+  # M step (uses the old alpha and beta)
+  theta <- drop((O * (Zbar + rep(beta, each = N))) %*% alpha) / (1 + drop(O %*% alpha^2))
+
+  # M step (where delta_j = (alpha_j, beta_j))
+  for (j in 1:J) {
+    i <- O[, j]
+    X <- cbind(theta[i], -1)
+    d <- solve(V0inv + crossprod(X), crossprod(X, Zbar[i, j]))
+    alpha[j] <- d[1]
+    beta[j]  <- d[2]
+  }
+
+  if (t > 1 && lnpost[t] - lnpost[t - 1] < tol) break
+}
+```
+
+```{r, fig.width = 6.2, fig.height = 2.6}
+plot(lnpost, type = "l", xlab = "EM iteration", ylab = "log posterior")
+```
+
+```{r, results = "hide"}
+# emIRT::binIRT. n.b. since emIRT writes Z = alpha_e + beta_e * x, and mine is alpha * theta - beta, I think this is just  alpha_e = -beta, beta_e = alpha, x = theta?
+fit <- binIRT(list(votes = s), .starts = list(alpha = matrix(0, J, 1),
+                             beta = matrix(1, J, 1),
+                             x = matrix(theta0, N, 1)), .priors = makePriors(N, J, 1), .D = 1, .control = list(threads = 1, verbose = FALSE, maxit = 1000, thresh = 1e-6, asEM = TRUE))
+
+if (fit$runtime$conv != 1) warning("binIRT reached maxit") #from lab 
+```
+
+```{r, fig.width = 6.2, fig.height = 2.4}
+# since the sign of the ideal points isn't pinned down, so I decided to standardize both to mean 0, sd 1 and flip binIRT if it points the opposite way from my EM
+theta_em  <- as.numeric(scale(theta))
+theta_bin <- as.numeric(scale(fit$means$x))
+
+if (cor(theta_em, theta_bin) < 0) theta_bin <- -theta_bin
+
+cor(theta_em, theta_bin)
+plot(theta_em, theta_bin, xlab = "EM algo", ylab = "binIRT")
+
+abline(0, 1)
+```
+
+In general, looking at the plot we can see that the two sets of ideal points line up closely, which is good for us. Specifically, we observe that the correlation is 0.99999 (Spearman cor is 0.981), so the two different methods order legislators almost the same way, so thats good. That being said, binIRT was really fast versus my EM algo. Specifically, my EM ran 300 iterations out of a possible 300, while binIRT converged in 127. Overall, the ideal points look very stable too, which is good. One issue is that I didnt split out house and senate (and wasnt sure if I should). The issue with that is that since they vote on different issues (outside of rare cases like omnibus bills or something), ideal points across them aren't really on the same scale and so they probably shouldn't be compared directly.
+
+```{=latex}
+\end{enumerate}
+\end{enumerate}
+```
